@@ -1,0 +1,42 @@
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+*.iml
+.idea/
+.vscode/
+android/.gradle/
+android/local.properties
+android/key.properties
+*.jks
+*.keystore
+
+# Firebase — ne jamais committer de clés (NFR-05)
+functions/node_modules/
+functions/lib/
+firestore-tests/node_modules/
+.firebase/
+firebase-debug.log
+firestore-debug.log
+ui-debug.log
+*-service-account*.json
+serviceAccountKey.json
+.runtimeconfig.json
+
+# Divers
+.DS_Store
+__pycache__/
+tools/illustrations/
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.mobileprovision
+secrets/

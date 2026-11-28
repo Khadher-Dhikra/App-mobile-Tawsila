@@ -1,0 +1,167 @@
+rules_version = '2';
+
+// Règles de sécurité Tawsila (RG-12, RG-15, NFR-04, NFR-06).
+//
+// Principe : le client ne peut écrire que son propre profil, ses signalements
+// et ses avis. Trajets, réservations, sessions de départ et journaux sont
+// modifiés exclusivement par les Cloud Functions (SDK Admin), qui contournent
+// ces règles et appliquent la logique transactionnelle.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function uid() {
+      return request.auth.uid;
+    }
+
+    function isAdmin() {
+      return signedIn() && request.auth.token.admin == true;
+    }
+
+    function str(v, lo, hi) {
+      return v is string && v.size() >= lo && v.size() <= hi;
+    }
+
+    // ---------------------------------------------------------------- users
+    // Profil privé : lisible et modifiable uniquement par son propriétaire.
+    // Le numéro de téléphone n'est jamais lisible par un autre utilisateur ;
+    // il est communiqué par la fonction getContact après acceptation.
+    function validUser(userId) {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['firstName', 'lastName', 'governorate', 'city',
+                               'phone', 'email', 'createdAt', 'updatedAt'])
+        && str(d.firstName, 2, 40)
+        && str(d.lastName, 2, 40)
+        && str(d.governorate, 2, 40)
+        && str(d.city, 1, 60)
+        && d.phone is string && d.phone.matches('^\\+216[234579][0-9]{7}$')
+        && d.email is string
+        && (resource == null || d.createdAt == resource.data.createdAt);
+    }
+
+    match /users/{userId} {
+      allow get: if signedIn() && uid() == userId;
+      allow list: if false;
+      allow create, update: if signedIn() && uid() == userId && validUser(userId);
+      allow delete: if false;
+    }
+
+    // ------------------------------------------------------ public_profiles
+    // Informations publiques minimales : prénom + initiale, ville.
+    match /public_profiles/{userId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && uid() == userId
+        && request.resource.data.keys().hasOnly(['displayName', 'city', 'createdAt', 'updatedAt'])
+        && str(request.resource.data.displayName, 1, 50)
+        && str(request.resource.data.city, 1, 60)
+        && (resource == null || request.resource.data.createdAt == resource.data.createdAt);
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------------- rides
+    // Lecture des trajets publiés ; écriture via Cloud Functions uniquement
+    // (createRide, updateRide, cancelRide) — F-09, T-07.
+    match /rides/{rideId} {
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    // ------------------------------------------------------------- bookings
+    // Le passager voit ses demandes ; le conducteur celles de ses trajets.
+    // Changements de statut validés côté serveur (F-16, F-18).
+    match /bookings/{bookingId} {
+      allow get: if signedIn() && (resource == null
+        || resource.data.passengerId == uid()
+        || resource.data.driverId == uid());
+      allow list: if signedIn() && (resource.data.passengerId == uid()
+        || resource.data.driverId == uid());
+      allow write: if false;
+
+      // Code de départ en clair : lisible par le seul passager (F-22).
+      match /private/{docId} {
+        allow get: if signedIn() && (resource == null || resource.data.passengerId == uid());
+        allow list, write: if false;
+      }
+    }
+
+    // Sessions de départ (empreintes, tentatives) et index d'unicité des
+    // codes : jamais accessibles aux clients.
+    match /trip_sessions/{id} {
+      allow read, write: if false;
+    }
+    match /trip_codes/{id} {
+      allow read, write: if false;
+    }
+    match /audit_logs/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // -------------------------------------------------------------- reports
+    // Création par l'auteur ; consultation et documentation par un
+    // administrateur (revendication « admin ») — F-23, F-24, T-10.
+    match /reports/{reportId} {
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['reporterId', 'targetType', 'targetId',
+              'targetLabel', 'category', 'description', 'status', 'createdAt'])
+        && request.resource.data.reporterId == uid()
+        && request.resource.data.targetType in ['user', 'ride']
+        && str(request.resource.data.targetId, 1, 128)
+        && request.resource.data.targetId != uid()
+        && str(request.resource.data.targetLabel, 0, 120)
+        && request.resource.data.category in ['no_show', 'behavior', 'safety', 'fraud', 'payment', 'other']
+        && str(request.resource.data.description, 10, 1000)
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt == request.time;
+      allow get: if isAdmin() || (signedIn() && resource.data.reporterId == uid());
+      allow list: if isAdmin();
+      allow update: if isAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'adminNote', 'reviewedAt'])
+        && request.resource.data.status in ['open', 'reviewing', 'closed']
+        && str(request.resource.data.adminNote, 0, 2000);
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------- reviews
+    // Un seul avis par participant admissible et par trajet (F-25, RG-13,
+    // T-11) : réservation acceptée, trajet non annulé et passé.
+    function bookingStatus(id) {
+      return get(/databases/$(database)/documents/bookings/$(id)).data.status;
+    }
+
+    function validReview(reviewId) {
+      let d = request.resource.data;
+      let ride = get(/databases/$(database)/documents/rides/$(d.rideId)).data;
+      return d.keys().hasOnly(['rideId', 'authorId', 'authorName', 'targetUserId',
+                               'rating', 'comment', 'createdAt'])
+        && d.authorId == uid()
+        && d.targetUserId != uid()
+        && reviewId == d.rideId + '_' + uid() + '_' + d.targetUserId
+        && d.rating is int && d.rating >= 1 && d.rating <= 5
+        && str(d.comment, 0, 500)
+        && str(d.authorName, 1, 60)
+        && d.createdAt == request.time
+        && ride.status != 'cancelled'
+        && ride.departureAt < request.time
+        && (
+          // passager → conducteur
+          (ride.driverId == d.targetUserId
+            && bookingStatus(d.rideId + '_' + uid()) == 'accepted')
+          ||
+          // conducteur → passager
+          (ride.driverId == uid()
+            && bookingStatus(d.rideId + '_' + d.targetUserId) == 'accepted')
+        );
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && validReview(reviewId);
+      allow update, delete: if false;
+    }
+  }
+}

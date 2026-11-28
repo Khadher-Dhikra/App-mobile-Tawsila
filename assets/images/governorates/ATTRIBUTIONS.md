@@ -1,0 +1,25 @@
+# Crédits photographiques (Wikimedia Commons)
+
+- **tunis** — [File:Sidi Bou Said Roundabout Fountain 2010.jpg](https://commons.wikimedia.org/wiki/File:Sidi_Bou_Said_Roundabout_Fountain_2010.jpg) — Cayambe — CC BY-SA 3.0
+- **ariana** — [File:Ariana 4 - Tunisia.jpg](https://commons.wikimedia.org/wiki/File:Ariana_4_-_Tunisia.jpg) — DrFO.Jr.Tn — CC BY-SA 3.0
+- **ben_arous** — [File:Djebel Boukornine Hammam Lif.jpg](https://commons.wikimedia.org/wiki/File:Djebel_Boukornine_Hammam_Lif.jpg) — WafeDZ — CC BY-SA 4.0
+- **nabeul** — [File:Medina of Hammamet (Hammamet).JPG](https://commons.wikimedia.org/wiki/File:Medina_of_Hammamet_(Hammamet).JPG) — Георгий Долгопский — CC BY-SA 4.0
+- **zaghouan** — [File:Front view of the Water Temple of Zaghouan..JPG](https://commons.wikimedia.org/wiki/File:Front_view_of_the_Water_Temple_of_Zaghouan..JPG) — Rbsangelo — CC BY-SA 3.0
+- **bizerte** — [File:The old port of Bizerte 01.jpg](https://commons.wikimedia.org/wiki/File:The_old_port_of_Bizerte_01.jpg) — Kritzolina — CC BY-SA 4.0
+- **beja** — [File:Murailles beja 04.jpg](https://commons.wikimedia.org/wiki/File:Murailles_beja_04.jpg) — Touzrimounir — CC BY-SA 4.0
+- **jendouba** — [File:Bulla Regia banner.jpg](https://commons.wikimedia.org/wiki/File:Bulla_Regia_banner.jpg) — Davide Mauro — CC BY-SA 4.0
+- **le_kef** — [File:Les ruines de la kasbah du kef 9.jpg](https://commons.wikimedia.org/wiki/File:Les_ruines_de_la_kasbah_du_kef_9.jpg) — Noomen9 — CC BY-SA 4.0
+- **siliana** — [File:Makthar stèle chrétienne.jpg](https://commons.wikimedia.org/wiki/File:Makthar_st%C3%A8le_chr%C3%A9tienne.jpg) — Pradigue — CC BY 3.0
+- **sousse** — [File:Medina of Sousse-130323.jpg](https://commons.wikimedia.org/wiki/File:Medina_of_Sousse-130323.jpg) — Christian Manhart — CC BY-SA 3.0 igo
+- **monastir** — [File:Ribat de Monastir 111.jpg](https://commons.wikimedia.org/wiki/File:Ribat_de_Monastir_111.jpg) — IssamBarhoumi — CC BY-SA 4.0
+- **mahdia** — [File:Anfiteatro, El Jem, Túnez, 2016-09-04, DD 38-40 HDR.jpg](https://commons.wikimedia.org/wiki/File:Anfiteatro,_El_Jem,_T%C3%BAnez,_2016-09-04,_DD_38-40_HDR.jpg) — Diego Delso — CC BY-SA 4.0
+- **sfax** — [File:Grande Mosquée de Sfax 09.jpg](https://commons.wikimedia.org/wiki/File:Grande_Mosqu%C3%A9e_de_Sfax_09.jpg) — IssamBarhoumi — CC BY-SA 4.0
+- **kairouan** — [File:Great Mosque of Kairouan mihrab view.jpg](https://commons.wikimedia.org/wiki/File:Great_Mosque_of_Kairouan_mihrab_view.jpg) — IssamBarhoumi — CC BY-SA 4.0
+- **kasserine** — [File:Sbeitla 05.jpg](https://commons.wikimedia.org/wiki/File:Sbeitla_05.jpg) — Bernard Gagnon — CC BY-SA 3.0
+- **sidi_bouzid** — [File:Sidi bouzid.jpg](https://commons.wikimedia.org/wiki/File:Sidi_bouzid.jpg) — Ncibi — CC BY-SA 3.0
+- **gabes** — [File:الجامع المنقور (3).jpg](https://commons.wikimedia.org/wiki/File:%D8%A7%D9%84%D8%AC%D8%A7%D9%85%D8%B9_%D8%A7%D9%84%D9%85%D9%86%D9%82%D9%88%D8%B1_(3).jpg) — نعيم قربوسي — CC BY 4.0
+- **medenine** — [File:Djerba - Market in Houmt Souk.jpg](https://commons.wikimedia.org/wiki/File:Djerba_-_Market_in_Houmt_Souk.jpg) — Unknown authorUnknown author — Public domain
+- **tataouine** — [File:Ksar Ouled Soltane Vue 3.jpg](https://commons.wikimedia.org/wiki/File:Ksar_Ouled_Soltane_Vue_3.jpg) — Skander zarrad — CC BY-SA 4.0
+- **gafsa** — [File:A waterfall in the Tamaghza (Tamerza) oasis.jpg](https://commons.wikimedia.org/wiki/File:A_waterfall_in_the_Tamaghza_(Tamerza)_oasis.jpg) — Donnager — CC BY-SA 4.0
+- **tozeur** — [File:Barque sur une mer de sel à Chott Jrid.jpg](https://commons.wikimedia.org/wiki/File:Barque_sur_une_mer_de_sel_%C3%A0_Chott_Jrid.jpg) — Atef Ouni — CC BY-SA 4.0
+- **kebili** — [File:Tunisia 10-12 - 121 - Douz Sahara Trek (6609312913).jpg](https://commons.wikimedia.org/wiki/File:Tunisia_10-12_-_121_-_Douz_Sahara_Trek_(6609312913).jpg) — McKay Savage from London, UK — CC BY 2.0
