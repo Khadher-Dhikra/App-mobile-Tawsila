@@ -40,3 +40,7 @@ tools/illustrations/
 *.pfx
 *.mobileprovision
 secrets/
+# Emulateurs Firebase
+emu-data/
+
+android/app/google-services.json
