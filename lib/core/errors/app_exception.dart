@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:cloud_functions/cloud_functions.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
 /// Erreur métier présentable à l'utilisateur, en français (F-02, NFR-03).
@@ -27,7 +27,6 @@ class AppException implements Exception {
     if (error is AppException) return error;
     if (error is TimeoutException) return network;
     if (error is FirebaseAuthException) return _auth(error);
-    if (error is FirebaseFunctionsException) return _functions(error);
     if (error is FirebaseException) return _firebase(error);
     return const AppException(
       'Une erreur inattendue est survenue. Réessayez dans un instant.',
@@ -65,35 +64,17 @@ class AppException implements Exception {
     }
   }
 
-  static AppException _functions(FirebaseFunctionsException e) {
-    switch (e.code) {
-      case 'unavailable':
-      case 'deadline-exceeded':
-        return network;
-      case 'unauthenticated':
-        return const AppException('Votre session a expiré. Reconnectez-vous.');
-      case 'internal':
-        return const AppException(
-          'Le serveur a rencontré un problème. Réessayez plus tard.',
-        );
-      case 'not-found':
-        if ((e.message ?? '').toUpperCase() == 'NOT_FOUND') {
-          return const AppException(
-            'Service serveur introuvable : les Cloud Functions ne sont pas '
-            'déployées (voir README).',
-          );
-        }
-        return AppException(e.message ?? 'Élément introuvable.');
-      default:
-        // Les Cloud Functions de Tawsila renvoient des messages en français.
-        return AppException(e.message ?? 'Action refusée.');
-    }
-  }
-
   static AppException _firebase(FirebaseException e) {
     switch (e.code) {
       case 'permission-denied':
-        return const AppException('Accès refusé.');
+        return const AppException(
+          'Action refusée : le trajet ou la demande a peut-être changé '
+          '(place déjà prise, trajet annulé…). Actualisez puis réessayez.',
+        );
+      case 'aborted':
+        return const AppException(
+          'Opération simultanée détectée. Réessayez dans un instant.',
+        );
       case 'unavailable':
       case 'deadline-exceeded':
         return network;

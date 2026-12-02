@@ -42,6 +42,7 @@ class ProfileRepository {
   }) async {
     final batch = _db.batch();
     final now = FieldValue.serverTimestamp();
+    final fullName = '${firstName.trim()} ${lastName.trim()}'.trim();
     batch.set(_user(uid), {
       'firstName': firstName.trim(),
       'lastName': lastName.trim(),
@@ -61,6 +62,43 @@ class ProfileRepository {
       'updatedAt': now,
       if (isNew) 'createdAt': now,
     }, SetOptions(merge: true));
+    // Les coordonnées sont copiées dans bookings/{id}/private/*Contact lors de
+    // la demande / l'acceptation : on met ces copies à jour en même temps que
+    // le profil, pour que l'autre participant voie le nouveau numéro.
+    if (!isNew) {
+      try {
+        final asPassenger = await _db
+            .collection('bookings')
+            .where('passengerId', isEqualTo: uid)
+            .get();
+        for (final d in asPassenger.docs) {
+          final st = d.data()['status'];
+          if (st == 'pending' || st == 'accepted') {
+            batch.set(d.reference.collection('private').doc('passengerContact'), {
+              'name': fullName,
+              'phone': phone,
+              'passengerId': uid,
+            });
+          }
+        }
+        final asDriver = await _db
+            .collection('bookings')
+            .where('driverId', isEqualTo: uid)
+            .get();
+        for (final d in asDriver.docs) {
+          if (d.data()['status'] == 'accepted') {
+            batch.set(d.reference.collection('private').doc('driverContact'), {
+              'name': fullName,
+              'phone': phone,
+              'driverId': uid,
+            });
+          }
+        }
+      } catch (_) {
+        // Hors ligne : le profil est enregistré, les copies seront mises à
+        // jour à la prochaine modification.
+      }
+    }
     try {
       await batch.commit().timeout(const Duration(seconds: 20));
     } catch (e) {

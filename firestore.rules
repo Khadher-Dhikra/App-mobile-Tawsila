@@ -2,10 +2,10 @@ rules_version = '2';
 
 // Règles de sécurité Tawsila (RG-12, RG-15, NFR-04, NFR-06).
 //
-// Principe : le client ne peut écrire que son propre profil, ses signalements
-// et ses avis. Trajets, réservations, sessions de départ et journaux sont
-// modifiés exclusivement par les Cloud Functions (SDK Admin), qui contournent
-// ces règles et appliquent la logique transactionnelle.
+// Mode « Spark » (gratuit, sans Cloud Functions) : la logique métier s'exécute
+// dans l'application via des TRANSACTIONS Firestore, et ces règles valident
+// chaque écriture (propriétaire, transitions d'état, places, code de départ).
+// Les règles lisent l'état avant/après la transaction avec get() / getAfter().
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -28,7 +28,8 @@ service cloud.firestore {
     // ---------------------------------------------------------------- users
     // Profil privé : lisible et modifiable uniquement par son propriétaire.
     // Le numéro de téléphone n'est jamais lisible par un autre utilisateur ;
-    // il est communiqué par la fonction getContact après acceptation.
+    // il est copié dans bookings/{id}/private/*Contact, lisible par l'autre
+    // participant uniquement après acceptation.
     function validUser(userId) {
       let d = request.resource.data;
       return d.keys().hasOnly(['firstName', 'lastName', 'governorate', 'city',
@@ -62,39 +63,316 @@ service cloud.firestore {
     }
 
     // ---------------------------------------------------------------- rides
-    // Lecture des trajets publiés ; écriture via Cloud Functions uniquement
-    // (createRide, updateRide, cancelRide) — F-09, T-07.
+    function rideData(id) {
+      return get(/databases/$(database)/documents/rides/$(id)).data;
+    }
+
+    function rideAfter(id) {
+      return getAfter(/databases/$(database)/documents/rides/$(id)).data;
+    }
+
+    function bookingData(id) {
+      return get(/databases/$(database)/documents/bookings/$(id)).data;
+    }
+
+    function bookingAfter(id) {
+      return getAfter(/databases/$(database)/documents/bookings/$(id)).data;
+    }
+
+    function userData(id) {
+      return get(/databases/$(database)/documents/users/$(id)).data;
+    }
+
+    // Profil tel qu'il sera après la transaction/le lot en cours : permet de
+    // mettre à jour les copies de contact en même temps que le profil.
+    function userDataAfter(id) {
+      return getAfter(/databases/$(database)/documents/users/$(id)).data;
+    }
+
+    function validRideFields() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['driverId', 'driverName', 'fromGov', 'fromCity',
+                'toGov', 'toCity', 'departureAt', 'dateKey', 'seatsTotal',
+                'seatsAvailable', 'priceTnd', 'meetingPoint', 'description',
+                'status', 'createdAt', 'updatedAt', 'cancelledAt'])
+        && str(d.fromGov, 2, 40) && str(d.toGov, 2, 40)
+        && str(d.fromCity, 1, 60) && str(d.toCity, 1, 60)
+        && !(d.fromGov == d.toGov && d.fromCity == d.toCity)
+        && d.departureAt is timestamp
+        && str(d.dateKey, 10, 10)
+        && d.seatsTotal is int && d.seatsTotal >= 1 && d.seatsTotal <= 8
+        && d.seatsAvailable is int && d.seatsAvailable >= 0
+        && d.seatsAvailable <= d.seatsTotal
+        && d.priceTnd is number && d.priceTnd >= 0 && d.priceTnd <= 500
+        && str(d.meetingPoint, 3, 120)
+        && str(d.description, 0, 500)
+        && d.status in ['open', 'full', 'cancelled'];
+    }
+
     match /rides/{rideId} {
       allow read: if signedIn();
-      allow write: if false;
+
+      // Publication (F-06, F-07) : par le conducteur, avec profil complet.
+      allow create: if signedIn()
+        && validRideFields()
+        && request.resource.data.driverId == uid()
+        && exists(/databases/$(database)/documents/users/$(uid()))
+        && request.resource.data.driverName
+             == get(/databases/$(database)/documents/public_profiles/$(uid())).data.displayName
+        && request.resource.data.status == 'open'
+        && request.resource.data.seatsAvailable == request.resource.data.seatsTotal
+        && request.resource.data.departureAt > request.time + duration.value(10, 'm')
+        && request.resource.data.departureAt < request.time + duration.value(90, 'd')
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      // Modification / annulation / places : conducteur propriétaire (F-09, F-10).
+      allow update: if signedIn() && resource.data.driverId == uid()
+        && resource.data.status != 'cancelled'
+        && validRideFields()
+        && request.resource.data.driverId == resource.data.driverId
+        && request.resource.data.driverName == resource.data.driverName
+        && request.resource.data.createdAt == resource.data.createdAt
+        && request.resource.data.updatedAt == request.time;
+
+      // Libération d'une place par un passager qui annule une réservation
+      // acceptée (RG-14) : +1 place, dans la même transaction que l'annulation.
+      allow update: if signedIn()
+        && resource.data.status != 'cancelled'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['seatsAvailable', 'status', 'updatedAt'])
+        && request.resource.data.seatsAvailable == resource.data.seatsAvailable + 1
+        && request.resource.data.seatsAvailable <= resource.data.seatsTotal
+        && request.resource.data.status == 'open'
+        && request.resource.data.updatedAt == request.time
+        && bookingData(rideId + '_' + uid()).status == 'accepted'
+        && bookingAfter(rideId + '_' + uid()).status == 'cancelled';
+
+      allow delete: if false;
     }
 
     // ------------------------------------------------------------- bookings
     // Le passager voit ses demandes ; le conducteur celles de ses trajets.
-    // Changements de statut validés côté serveur (F-16, F-18).
+    // Chaque transition d'état est validée ici (F-16, F-18, RG-05, RG-06).
+    function validBookingRequest(bookingId) {
+      let d = request.resource.data;
+      let ride = rideData(d.rideId);
+      return d.keys().hasOnly(['rideId', 'passengerId', 'driverId', 'passengerName',
+                'driverName', 'status', 'seats', 'fromGov', 'fromCity', 'toGov',
+                'toCity', 'departureAt', 'priceTnd', 'meetingPoint',
+                'departureStatus', 'codeExpiresAt', 'departureConfirmedAt',
+                'cancelledBy', 'cancelReason', 'createdAt', 'updatedAt'])
+        && bookingId == d.rideId + '_' + uid()
+        && d.passengerId == uid()
+        && d.driverId == ride.driverId
+        && ride.driverId != uid()
+        && d.status == 'pending'
+        && d.seats == 1
+        && d.departureStatus == 'none'
+        && ride.status == 'open'
+        && ride.seatsAvailable > 0
+        && ride.departureAt > request.time
+        && d.departureAt == ride.departureAt
+        && d.priceTnd == ride.priceTnd
+        && d.meetingPoint == ride.meetingPoint
+        && d.fromGov == ride.fromGov && d.fromCity == ride.fromCity
+        && d.toGov == ride.toGov && d.toCity == ride.toCity
+        && d.driverName == ride.driverName
+        && d.passengerName
+             == get(/databases/$(database)/documents/public_profiles/$(uid())).data.displayName
+        && d.updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/bookings/$(bookingId)/private/passengerContact);
+    }
+
     match /bookings/{bookingId} {
       allow get: if signedIn() && (resource == null
         || resource.data.passengerId == uid()
         || resource.data.driverId == uid());
       allow list: if signedIn() && (resource.data.passengerId == uid()
         || resource.data.driverId == uid());
-      allow write: if false;
+
+      // Demande d'une place (F-15, F-19) : identifiant déterministe.
+      allow create: if signedIn() && validBookingRequest(bookingId)
+        && request.resource.data.createdAt == request.time;
+
+      // Nouvelle demande après annulation (jamais après un refus).
+      allow update: if signedIn() && resource.data.passengerId == uid()
+        && resource.data.status == 'cancelled'
+        && validBookingRequest(bookingId)
+        && request.resource.data.createdAt == resource.data.createdAt;
+
+      // Refus par le conducteur.
+      allow update: if signedIn() && resource.data.driverId == uid()
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'updatedAt'])
+        && request.resource.data.status == 'rejected'
+        && request.resource.data.updatedAt == request.time;
+
+      // Acceptation : une place de moins, code de départ créé dans la même
+      // transaction (RG-05, RG-06, T-05).
+      allow update: if signedIn() && resource.data.driverId == uid()
+        && resource.data.status == 'pending'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'departureStatus', 'codeExpiresAt', 'acceptedAt', 'updatedAt'])
+        && request.resource.data.status == 'accepted'
+        && request.resource.data.departureStatus == 'active'
+        && request.resource.data.updatedAt == request.time
+        && rideData(resource.data.rideId).driverId == uid()
+        && rideData(resource.data.rideId).status == 'open'
+        && rideData(resource.data.rideId).seatsAvailable > 0
+        && rideData(resource.data.rideId).departureAt > request.time
+        && rideAfter(resource.data.rideId).seatsAvailable
+             == rideData(resource.data.rideId).seatsAvailable - 1
+        && request.resource.data.codeExpiresAt
+             == rideData(resource.data.rideId).departureAt + duration.value(2, 'h')
+        && existsAfter(/databases/$(database)/documents/bookings/$(bookingId)/private/departure);
+
+      // Annulation par le passager (F-20, RG-14) : si la réservation était
+      // acceptée, la place est rendue par la règle de /rides (+1 exactement).
+      allow update: if signedIn() && resource.data.passengerId == uid()
+        && resource.data.status in ['pending', 'accepted']
+        && resource.data.departureStatus != 'confirmed'
+        && resource.data.departureAt > request.time
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'cancelledBy', 'cancelReason', 'departureStatus', 'updatedAt'])
+        && request.resource.data.status == 'cancelled'
+        && request.resource.data.cancelledBy == 'passenger'
+        && request.resource.data.updatedAt == request.time
+        && (resource.data.status == 'pending'
+            || rideData(resource.data.rideId).status == 'cancelled'
+            || rideAfter(resource.data.rideId).seatsAvailable
+                 == rideData(resource.data.rideId).seatsAvailable + 1);
+
+      // Annulation du trajet par le conducteur (F-10, RG-16, T-12).
+      allow update: if signedIn() && resource.data.driverId == uid()
+        && resource.data.status in ['pending', 'accepted']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['status', 'cancelledBy', 'cancelReason', 'departureStatus', 'updatedAt'])
+        && request.resource.data.status == 'cancelled'
+        && request.resource.data.cancelledBy == 'driver'
+        && request.resource.data.updatedAt == request.time
+        && rideAfter(resource.data.rideId).status == 'cancelled';
+
+      // Modification du trajet : recopie sur les réservations actives (F-09).
+      allow update: if signedIn() && resource.data.driverId == uid()
+        && resource.data.status in ['pending', 'accepted']
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['fromGov', 'fromCity', 'toGov', 'toCity', 'departureAt',
+                       'priceTnd', 'meetingPoint', 'updatedAt'])
+        && request.resource.data.updatedAt == request.time
+        && rideAfter(resource.data.rideId).driverId == uid()
+        && request.resource.data.departureAt == rideAfter(resource.data.rideId).departureAt
+        && request.resource.data.priceTnd == rideAfter(resource.data.rideId).priceTnd
+        && request.resource.data.meetingPoint == rideAfter(resource.data.rideId).meetingPoint;
+
+      // Confirmation du départ (F-22, RG-10, T-09) : le conducteur doit avoir
+      // enregistré une tentative (max. 5) dont le code est identique à celui
+      // du passager ; le code expire 2 h après le départ prévu.
+      allow update: if signedIn() && resource.data.driverId == uid()
+        && resource.data.status == 'accepted'
+        && resource.data.departureStatus == 'active'
+        && request.time < resource.data.codeExpiresAt
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['departureStatus', 'departureConfirmedAt', 'confirmedAttempt', 'updatedAt'])
+        && request.resource.data.departureStatus == 'confirmed'
+        && request.resource.data.departureConfirmedAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && request.resource.data.confirmedAttempt in ['0', '1', '2', '3', '4']
+        && get(/databases/$(database)/documents/bookings/$(bookingId)/attempts/$(request.resource.data.confirmedAttempt)).data.guess
+             == get(/databases/$(database)/documents/bookings/$(bookingId)/private/departure).data.code;
+
+      // Verrouillage après 5 tentatives sans succès.
+      allow update: if signedIn() && resource.data.driverId == uid()
+        && resource.data.status == 'accepted'
+        && resource.data.departureStatus == 'active'
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['departureStatus', 'updatedAt'])
+        && request.resource.data.departureStatus == 'locked'
+        && request.resource.data.updatedAt == request.time
+        && exists(/databases/$(database)/documents/bookings/$(bookingId)/attempts/4);
+
+      allow delete: if false;
 
       // Code de départ en clair : lisible par le seul passager (F-22).
-      match /private/{docId} {
+      // Créé par le conducteur lors de l'acceptation, supprimé à l'annulation.
+      match /private/departure {
         allow get: if signedIn() && (resource == null || resource.data.passengerId == uid());
-        allow list, write: if false;
+        allow list: if false;
+        allow create, update: if signedIn()
+          && bookingData(bookingId).driverId == uid()
+          && bookingAfter(bookingId).status == 'accepted'
+          && request.resource.data.keys().hasOnly(['code', 'expiresAt', 'passengerId'])
+          && request.resource.data.code is string
+          && request.resource.data.code.matches('^[A-HJ-KM-NP-Z2-9]{6}$')
+          && request.resource.data.passengerId == bookingData(bookingId).passengerId
+          && request.resource.data.expiresAt == bookingAfter(bookingId).codeExpiresAt;
+        allow delete: if signedIn()
+          && (bookingData(bookingId).driverId == uid()
+              || bookingData(bookingId).passengerId == uid())
+          && bookingAfter(bookingId).status == 'cancelled';
+      }
+
+      // Coordonnées du passager : copiées à la demande, lisibles par le
+      // conducteur uniquement après acceptation (F-21, RG-09, T-08).
+      match /private/passengerContact {
+        allow get: if signedIn() && (resource == null
+          || resource.data.passengerId == uid()
+          || (bookingData(bookingId).driverId == uid()
+              && bookingData(bookingId).status == 'accepted'));
+        allow list: if false;
+        allow create, update: if signedIn()
+          && bookingId.split('_')[1] == uid()
+          && request.resource.data.keys().hasOnly(['name', 'phone', 'passengerId'])
+          && request.resource.data.passengerId == uid()
+          && request.resource.data.phone == userDataAfter(uid()).phone
+          && request.resource.data.name
+               == userDataAfter(uid()).firstName + ' ' + userDataAfter(uid()).lastName;
+        allow delete: if false;
+      }
+
+      // Coordonnées du conducteur : écrites à l'acceptation, lisibles par le
+      // passager uniquement après acceptation.
+      match /private/driverContact {
+        allow get: if signedIn() && (resource == null
+          || resource.data.driverId == uid()
+          || (bookingData(bookingId).passengerId == uid()
+              && bookingData(bookingId).status == 'accepted'));
+        allow list: if false;
+        allow create, update: if signedIn()
+          && bookingData(bookingId).driverId == uid()
+          && bookingAfter(bookingId).status == 'accepted'
+          && request.resource.data.keys().hasOnly(['name', 'phone', 'driverId'])
+          && request.resource.data.driverId == uid()
+          && request.resource.data.phone == userDataAfter(uid()).phone
+          && request.resource.data.name
+               == userDataAfter(uid()).firstName + ' ' + userDataAfter(uid()).lastName;
+        allow delete: if false;
+      }
+
+      // Tentatives de saisie du code (5 maximum, numérotées 0 à 4, créées une
+      // seule fois) : sans tentative enregistrée, la confirmation est refusée.
+      match /attempts/{n} {
+        allow get, list: if signedIn() && bookingData(bookingId).driverId == uid();
+        allow create: if signedIn()
+          && bookingData(bookingId).driverId == uid()
+          && bookingData(bookingId).status == 'accepted'
+          && bookingData(bookingId).departureStatus == 'active'
+          && request.time < bookingData(bookingId).codeExpiresAt
+          && n in ['0', '1', '2', '3', '4']
+          && (n == '0'
+              || (n == '1' && exists(/databases/$(database)/documents/bookings/$(bookingId)/attempts/0))
+              || (n == '2' && exists(/databases/$(database)/documents/bookings/$(bookingId)/attempts/1))
+              || (n == '3' && exists(/databases/$(database)/documents/bookings/$(bookingId)/attempts/2))
+              || (n == '4' && exists(/databases/$(database)/documents/bookings/$(bookingId)/attempts/3)))
+          && request.resource.data.keys().hasOnly(['guess', 'at'])
+          && request.resource.data.guess is string
+          && request.resource.data.guess.size() == 6
+          && request.resource.data.at == request.time;
+        allow update, delete: if false;
       }
     }
 
-    // Sessions de départ (empreintes, tentatives) et index d'unicité des
-    // codes : jamais accessibles aux clients.
-    match /trip_sessions/{id} {
-      allow read, write: if false;
-    }
-    match /trip_codes/{id} {
-      allow read, write: if false;
-    }
     match /audit_logs/{id} {
       allow read: if isAdmin();
       allow write: if false;

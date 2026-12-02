@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env python3
+#!/usr/bin/env python3
 """Remplace les illustrations par de vraies photographies sous licence libre
 (Wikimedia Commons), une par gouvernorat, et génère ATTRIBUTIONS.md.
 
@@ -29,48 +29,49 @@ UA = 'TawsilaStudentProject/1.0 (academic MVP; contact: equipe Tawsila)'
 
 # Sujet emblématique de chaque gouvernorat (requête Commons).
 QUERIES = {
-    'tunis': 'Sidi Bou Said street',
-    'ariana': 'Ariana Tunisia',
-    'ben_arous': 'Boukornine Hammam Lif',
-    'manouba': 'Tebourba Tunisia',
-    'nabeul': 'Hammamet medina beach',
-    'zaghouan': 'Zaghouan Water Temple',
-    'bizerte': 'Bizerte old port',
-    'beja': 'Béja Tunisia',
-    'jendouba': 'Bulla Regia',
-    'le_kef': 'Kasbah Le Kef',
-    'siliana': 'Makthar Tunisia',
-    'sousse': 'Ribat of Sousse',
-    'monastir': 'Ribat of Monastir',
-    'mahdia': 'Amphitheatre of El Jem',
-    'sfax': 'Medina of Sfax',
-    'kairouan': 'Great Mosque of Kairouan',
-    'kasserine': 'Sbeitla temples',
-    'sidi_bouzid': 'Sidi Bouzid',
-    'gabes': 'Matmata troglodyte',
-    'medenine': 'Djerba Houmt Souk',
-    'tataouine': 'Ksar Ouled Soltane',
-    'gafsa': 'Tamerza oasis',
-    'tozeur': 'Chott el Djerid',
-    'kebili': 'Douz Sahara dunes',
+    'tunis': ['Sidi Bou Said street', 'Medina of Tunis', 'Carthage Antonine Baths'],
+    'ariana': ['Ariana Tunisia city', 'La Soukra Tunisia', 'Ariana Governorate'],
+    'ben_arous': ['Boukornine Hammam Lif', 'Hammam Lif beach', 'Ben Arous Tunisia'],
+    'manouba': ['Tebourba Tunisia', 'Manouba Tunisia', 'Manouba Governorate'],
+    'nabeul': ['Hammamet medina beach', 'Kelibia fort', 'Nabeul Tunisia'],
+    'zaghouan': ['Zaghouan Water Temple', 'Zaghouan Tunisia'],
+    'bizerte': ['Bizerte old port', 'Bizerte Tunisia', 'Ghar El Melh'],
+    'beja': ['Testour mosque', 'Béja Tunisia', 'Dougga Roman theatre'],
+    'jendouba': ['Bulla Regia', 'Tabarka Genoese fort', 'Ain Draham forest'],
+    'le_kef': ['Kasbah Le Kef', 'Le Kef Tunisia', 'Dahmani Tunisia'],
+    'siliana': ['Makthar ruins', 'Siliana Tunisia', 'Kesra Tunisia'],
+    'sousse': ['Ribat of Sousse', 'Sousse medina', 'Port El Kantaoui'],
+    'monastir': ['Ribat of Monastir', 'Mausoleum of Habib Bourguiba', 'Monastir Tunisia'],
+    'mahdia': ['Amphitheatre of El Jem', 'Mahdia Tunisia port', 'Skifa el Kahla Mahdia'],
+    'sfax': ['Medina of Sfax', 'Sfax Tunisia', 'Kerkennah islands'],
+    'kairouan': ['Great Mosque of Kairouan', 'Aghlabid Basins Kairouan', 'Kairouan Tunisia'],
+    'kasserine': ['Sbeitla temples', 'Sbeitla Roman ruins', 'Kasserine Tunisia'],
+    'sidi_bouzid': ['Sidi Bouzid Tunisia', 'Meknassy Tunisia', 'Sidi Bouzid Governorate'],
+    'gabes': ['Matmata troglodyte', 'Gabes oasis', 'Chenini Gabes'],
+    'medenine': ['Djerba Houmt Souk', 'Djerba Erriadh', 'Zarzis Tunisia'],
+    'tataouine': ['Ksar Ouled Soltane', 'Chenini Tataouine', 'Ksar Hadada'],
+    'gafsa': ['Gafsa Roman baths', 'Metlaoui Lezard Rouge', 'Gafsa Tunisia'],
+    'tozeur': ['Chott el Djerid', 'Tamerza canyon', 'Tozeur medina'],
+    'kebili': ['Douz Sahara dunes', 'Douz camel Tunisia', 'Kebili Tunisia'],
 }
+
+# Titres à écarter (cartes, drapeaux, logos…).
+BAD_WORDS = ('map', 'carte', 'flag', 'logo', 'coat of arms', 'blason', 'locator',
+             'svg', 'diagram', 'poster', 'stamp', 'portrait')
 
 
 def get(url):
-    for attempt in range(8):
-        req = urllib.request.Request(url, headers={'User-Agent': UA})
+    """GET avec nouvelles tentatives si Wikimedia répond 429 (trop de requêtes)."""
+    req = urllib.request.Request(url, headers={'User-Agent': UA})
+    for attempt in range(6):
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
-            if e.code != 429 or attempt == 7:
+            if e.code not in (429, 503) or attempt == 5:
                 raise
-            try:
-                wait = int(e.headers.get('Retry-After') or 0)
-            except ValueError:
-                wait = 0
-            wait = max(wait, 20 * (attempt + 1))
-            print(f'   429 : attente de {wait} s puis nouvel essai...')
+            wait = int(e.headers.get('Retry-After') or 0) or 15 * (attempt + 1)
+            print(f'   … limite atteinte, nouvelle tentative dans {wait}s')
             time.sleep(wait)
 
 
@@ -85,6 +86,9 @@ def search(query):
     for p in pages:
         info = (p.get('imageinfo') or [{}])[0]
         w, h = info.get('width', 0), info.get('height', 0)
+        title = p.get('title', '').lower()
+        if any(b in title for b in BAD_WORDS):
+            continue
         if w >= 900 and w > h * 1.15 and info.get('thumburl'):
             meta = info.get('extmetadata', {})
             strip = lambda k: urllib.parse.unquote(
@@ -126,30 +130,36 @@ def main():
     credits_path = os.path.join(OUT, 'ATTRIBUTIONS.md')
     credits = {}
     if os.path.exists(credits_path):
-        for ln in open(credits_path, encoding='utf-8'):
-            if ln.startswith('- **'):
-                credits[ln[4:ln.index('**', 4)]] = ln.rstrip('\n')
+        for line in open(credits_path, encoding='utf-8'):
+            if line.startswith('- **'):
+                credits[line[4:line.index('**', 4)]] = line.rstrip('\n')
     failed = []
-    for gid in ids:
+    for i, gid in enumerate(ids):
+        if i:
+            time.sleep(4)  # évite le blocage 429
         target = os.path.join(OUT, f'{gid}.jpg')
         backup = os.path.join(BACKUP, f'{gid}.jpg')
         if os.path.exists(target) and not os.path.exists(backup):
             shutil.copy(target, backup)
         try:
-            hit = search(QUERIES[gid])
+            hit = None
+            for q in QUERIES[gid]:
+                hit = search(q)
+                if hit:
+                    break
             if not hit:
                 failed.append(gid)
                 print(f'✗ {gid} : aucune photo paysage trouvée (illustration conservée)')
                 continue
             save(get(hit['url']), target)
-            credits[gid] = f"- **{gid}** — [{hit['title']}]({hit['page']}) — {hit['author']} — {hit['license']}"
+            credits[gid] = (f"- **{gid}** — [{hit['title']}]({hit['page']}) — "
+                            f"{hit['author']} — {hit['license']}")
             print(f"✓ {gid} : {hit['title']} ({hit['license']})")
-            time.sleep(4)
         except Exception as e:  # noqa: BLE001
             failed.append(gid)
             print(f'✗ {gid} : {e}')
-    ordered = [credits[g] for g in QUERIES if g in credits]
-    lines = ['# Crédits photographiques (Wikimedia Commons)', ''] + ordered
+    lines = ['# Crédits photographiques (Wikimedia Commons)', ''] + [
+        credits[k] for k in QUERIES if k in credits]
     open(credits_path, 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
     print(f'\nCrédits : {credits_path}')
     if failed:

@@ -38,7 +38,7 @@ class GovernorateImage extends StatelessWidget {
             height: height,
             gaplessPlayback: true,
             cacheWidth: 900,
-            semanticLabel: 'Illustration de ${gov.name}',
+            semanticLabel: 'Photo de ${gov.name}',
             errorBuilder: (_, _, _) => _Fallback(name: gov.name),
           );
 

@@ -31,16 +31,6 @@ serviceAccountKey.json
 .DS_Store
 __pycache__/
 tools/illustrations/
-# Environment variables and secrets
-.env
-.env.*
-!.env.example
-*.pem
-*.p12
-*.pfx
-*.mobileprovision
-secrets/
-# Emulateurs Firebase
-emu-data/
 
-android/app/google-services.json
+cle-firebase*.json
+*-firebase-adminsdk-*.json

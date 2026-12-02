@@ -94,7 +94,7 @@ class SectionCard extends StatelessWidget {
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),
-                    ?trailing,
+                    if (trailing != null) trailing!,
                   ],
                 ),
                 const SizedBox(height: 12),
@@ -267,7 +267,7 @@ class SectionTitle extends StatelessWidget {
           Expanded(
             child: Text(text, style: Theme.of(context).textTheme.titleMedium),
           ),
-          ?action,
+          if (action != null) action!,
         ],
       ),
     );
